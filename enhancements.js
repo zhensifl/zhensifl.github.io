@@ -129,7 +129,8 @@ unseenWords=()=>{
 dueWords=()=>WORDS.filter(word=>{const record=ws(word.id);return record.stage>=0&&record.due<=dayStart()}).sort((left,right)=>retrievability(ws(left.id))-retrievability(ws(right.id))||weakness(ws(right.id))-weakness(ws(left.id))||ws(left.id).due-ws(right.id).due);
 weakWords=()=>WORDS.filter(word=>ws(word.id).stage>=0&&weakness(ws(word.id))>1.1).sort((left,right)=>weakness(ws(right.id))-weakness(ws(left.id)));
 function reviewAllowance(){return Math.max(0,state.reviewLimit-Math.max(0,Number(state.activity[localDate()]?.reviews)||0))}
-todayQueue=()=>[...dueWords().slice(0,reviewAllowance()),...unseenWords().slice(0,newAllowance())];
+function interleavePlan(reviews,fresh){const queue=[];let r=0,n=0;while(r<reviews.length||n<fresh.length){queue.push(...reviews.slice(r,r+10));r+=10;queue.push(...fresh.slice(n,n+4));n+=4}return queue}
+todayQueue=()=>interleavePlan(dueWords().slice(0,reviewAllowance()),unseenWords().slice(0,newAllowance()));
 
 const originalExampleFor=exampleFor;
 exampleFor=word=>{
@@ -200,16 +201,17 @@ function finishPlacement(level){
 }
 
 function modeForQuestion(){if(state.trainingMode==="mixed")return session.idx%3===1?"listening":"reading";return state.trainingMode}
-openSession=()=>{
+openSession=(quickReview=false)=>{
   if(!ensurePlacementCompletion()){openPlacement(true);return}
   let queue=todayQueue(),isExtra=false;
   if(!queue.length&&newAllowance()>0&&!unseenWords().length){populateEnhancedSettings();setModalOpen("#settings-modal",true);showToast("当前学习范围的新词已学完，可调整等级或学习目标；今日新词目标尚未完成");return}
   if(!queue.length&&reviewAllowance()>0){queue=weakWords().slice(0,Math.min(reviewAllowance(),Math.max(5,state.dailyGoal)));isExtra=true}if(!queue.length){showToast("今日安排已完成，可在设置中查看学习计划");return}
   const newWordIds=queue.filter(word=>ws(word.id).stage<0).map(word=>word.id);
-  session={queue,newWordIds,reviewWordCount:queue.length-newWordIds.length,idx:0,phase:"choice",correct:0,errors:0,unknowns:0,listening:0,isExtra,studyDate:localDate(),currentHadError:false,currentErrorCount:0,currentUnknown:false,forceCorrection:false,currentQuestionType:null};
+  session={queue,newWordIds,reviewWordCount:queue.length-newWordIds.length,idx:0,phase:"choice",correct:0,errors:0,unknowns:0,listening:0,isExtra,quickReview:quickReview===true,quickScreened:new Set(),quickCount:0,studyDate:localDate(),currentHadError:false,currentErrorCount:0,currentUnknown:false,forceCorrection:false,currentQuestionType:null};
   document.body.classList.add("session-open");document.querySelector("#session-overlay").classList.add("active");document.querySelector("#session-overlay").setAttribute("aria-hidden","false");renderQuestion();
 };
-document.querySelector("#start-session").onclick=openSession;
+document.querySelector("#start-session").onclick=()=>openSession(false);
+document.querySelector("#start-quick-session").onclick=()=>openSession(true);
 
 function queueQuestionSpeech(word,phase){
   const owner=session,index=session.idx,requestId=speechRequestId;
@@ -223,6 +225,10 @@ function renderSessionPlanStatus(){
 }
 renderQuestion=()=>{
   stopActiveSpeech();renderSessionPlanStatus();const word=currentWord(),progress=session.idx/session.queue.length*100;document.querySelector("#session-progress-bar").style.width=`${progress}%`;document.querySelector("#session-step").textContent=`${session.idx+1} / ${session.queue.length}`;
+  if(session.quickReview&&!session.newWordIds.includes(word.id)&&!session.quickScreened.has(word.id)){
+    const card=document.querySelector("#study-card");card.innerHTML=`<span class="question-type">快速筛选 · 复习词</span><div class="question-word-row"><h2 class="question-main">${escapeAttr(word.en)}</h2><button class="speak-button large" data-speak="${escapeAttr(word.en)}" aria-label="朗读单词">🔊</button></div><span class="phonetic">${escapeAttr(word.phonetic)}</span><p class="question-note">先回忆中文意思，再查看答案判断。</p><button class="primary-button" id="quick-reveal" type="button">查看中文</button><div id="quick-feedback"></div>`;
+    card.querySelector("#quick-reveal").onclick=()=>{card.querySelector("#quick-reveal").hidden=true;card.querySelector("#quick-feedback").innerHTML=`<div class="choice-example"><strong>${escapeAttr(meaningWithPartOfSpeech(word))}</strong><p>认识的词明天再复查；不认识的词进入完整练习。</p></div><div class="choice-grid"><button class="primary-button" id="quick-known" type="button">认识，明天复查</button><button class="unknown-button" id="quick-practice" type="button">不认识，完整练习</button></div>`;card.querySelector("#quick-known").onclick=()=>{session.quickConfirmed=true;session.quickCount++;finishWord("hard")};card.querySelector("#quick-practice").onclick=()=>{session.quickScreened.add(word.id);session.currentUnknown=true;session.currentHadError=true;renderQuestion()}};return;
+  }
   if(session.phase!=="choice"){renderSpelling();return}
   const mode=modeForQuestion();session.currentQuestionType=mode;
   if(mode==="dictation"){session.phase="spelling";renderSpelling();return}
@@ -255,13 +261,14 @@ checkSpelling=value=>{
 finishWord=(rating="good")=>{
   const owningSession=session;if(!owningSession)return;
   const word=currentWord(),record=ws(word.id),wasNew=record.stage<0,schedule=nextSchedule(record,rating,wasNew),unknownTotal=session.currentUnknown?(record.unknowns||0)+1:Math.max(0,(record.unknowns||0)-(session.currentHadError?0:1));
-  const key=session.studyDate||localDate();recordActivity(state,key,ACTIVITY_ACTOR,word.id,wasNew,session.currentHadError,session.currentErrorCount,["listening","dictation"].includes(session.currentQuestionType),rating);state.words[word.id]={...record,stage:memoryStage(schedule.stability),due:calendarDay(schedule.interval),errors:(record.errors||0)+session.currentErrorCount,unknowns:unknownTotal,correct:(record.correct||0)+(!session.currentHadError?1:0),seen:(record.seen||0)+1,lastSeen:key,learnedOn:record.learnedOn||(wasNew?key:null),stability:schedule.stability,difficulty:schedule.difficulty,lapses:(record.lapses||0)+(rating==="again"?1:0),lastReviewAt:Date.now(),lastRating:rating,modifiedAt:Date.now()};
+  const quick=!!session.quickConfirmed;if(quick)schedule.interval=1;
+  const key=session.studyDate||localDate();recordActivity(state,key,ACTIVITY_ACTOR,word.id,wasNew,session.currentHadError,session.currentErrorCount,["listening","dictation"].includes(session.currentQuestionType),rating,quick);state.words[word.id]={...record,stage:memoryStage(schedule.stability),due:calendarDay(schedule.interval),errors:(record.errors||0)+session.currentErrorCount,unknowns:unknownTotal,correct:(record.correct||0)+(!quick&&!session.currentHadError?1:0),seen:(record.seen||0)+1,lastSeen:key,learnedOn:record.learnedOn||(wasNew?key:null),stability:schedule.stability,difficulty:schedule.difficulty,lapses:(record.lapses||0)+(rating==="again"?1:0),lastReviewAt:Date.now(),lastRating:rating,modifiedAt:Date.now()};
   state.lastStudyDate=key;saveState();
   if(session!==owningSession)return;
-  session.correctWords=(session.correctWords||0)+(!session.currentHadError?1:0);session.idx++;session.phase="choice";session.currentHadError=false;session.currentErrorCount=0;session.currentUnknown=false;session.forceCorrection=false;session.currentQuestionType=null;if(session.idx>=session.queue.length)renderComplete();else renderQuestion();
+  session.correctWords=(session.correctWords||0)+(!quick&&!session.currentHadError?1:0);session.quickConfirmed=false;session.idx++;session.phase="choice";session.currentHadError=false;session.currentErrorCount=0;session.currentUnknown=false;session.forceCorrection=false;session.currentQuestionType=null;if(session.idx>=session.queue.length)renderComplete();else renderQuestion();
 };
 
-renderComplete=()=>{renderSessionPlanStatus();const accuracy=session.queue.length?Math.round((session.correctWords||0)/session.queue.length*100):100;document.querySelector("#session-progress-bar").style.width="100%";document.querySelector("#session-step").textContent="完成";document.querySelector("#study-card").innerHTML=`<div class="completion-icon">✓</div><span class="question-type">TODAY COMPLETE</span><h2 class="question-main chinese">今天的训练完成了！</h2><p class="question-note">动态记忆模型已经根据本次答题表现安排好下一次复习。</p><div class="completion-stats"><div><strong>${session.queue.length}</strong><span>完成词数</span></div><div><strong>${accuracy}%</strong><span>本组准确率</span></div><div><strong>${session.listening}</strong><span>听力练习</span></div></div><button class="primary-button" id="finish-session">返回首页</button>`;document.querySelector("#finish-session").onclick=closeSession};
+renderComplete=()=>{renderSessionPlanStatus();const accuracy=session.queue.length-session.quickCount?Math.round((session.correctWords||0)/(session.queue.length-session.quickCount)*100):0;document.querySelector("#session-progress-bar").style.width="100%";document.querySelector("#session-step").textContent="完成";document.querySelector("#study-card").innerHTML=`<div class="completion-icon">✓</div><span class="question-type">TODAY COMPLETE</span><h2 class="question-main chinese">今天的训练完成了！</h2><p class="question-note">动态记忆模型已经根据本次答题表现安排好下一次复习。</p><div class="completion-stats"><div><strong>${session.queue.length}</strong><span>完成词数</span></div><div><strong>${session.queue.length===session.quickCount?"—":accuracy+"%"}</strong><span>完整练习准确率</span></div><div><strong>${session.listening}</strong><span>听力练习</span></div></div><button class="primary-button" id="finish-session">返回首页</button>`;document.querySelector("#finish-session").onclick=closeSession};
 
 renderDashboard=()=>{
   ensurePlacementCompletion();
@@ -274,7 +281,7 @@ renderDashboard=()=>{
   document.querySelector("#streak-number").textContent=streak();document.querySelector("#profile-streak").textContent=`连续学习 ${streak()} 天`;
   document.querySelector("#review-count").textContent=scheduled.length;document.querySelector("#new-count").textContent=fresh;document.querySelector("#new-completed").textContent=Math.min(completedNew,state.dailyGoal);document.querySelector("#new-goal").textContent=state.dailyGoal;document.querySelector("#weak-count").textContent=weak;
   document.querySelector("#task-total").textContent=`${total} 个待完成${backlog?` · ${backlog} 个积压已分批`:""}`;
-  document.querySelector("#plan-summary").textContent=total?`先复习 ${scheduled.length} 词。${newPlan}${continuation}${rangeNote}约需 ${Math.max(3,Math.ceil(total*.75))} 分钟。${backlog?`其余 ${backlog} 个复习会分批安排。`:""}`:remaining>0?`${newPlan}${rangeNote}`:`${newPlan}今天的计划已经完成。可以练习易错词或切换词汇等级。`;
+  document.querySelector("#plan-summary").textContent=total?`本次复习 ${scheduled.length} 词。${newPlan}复习和新词分批交替。${continuation}${rangeNote}普通练习约需 ${Math.max(3,Math.ceil(total*.75))} 分钟。${backlog?`其余 ${backlog} 个复习会分批安排。`:""}`:remaining>0?`${newPlan}${rangeNote}`:`${newPlan}今天的计划已经完成。可以练习易错词或切换词汇等级。`;
   const button=document.querySelector("#start-session");button.innerHTML=total?"开始今日学习 <span>→</span>":remaining>0&&!unseen.length?"调整学习范围 <span>→</span>":"再练一组易错词 <span>→</span>";
   const next=unseen[0],preview=scheduled[0]||next;document.querySelector("#today-scene").textContent=next?`${next.level} · ${next.category}${next.level!==startingLevel?`（由 ${startingLevel} 接续）`:""}`:"当前学习范围新词已学完";renderPlanPreview(preview,scheduled.length?"待复习":"下一个新词");
   const activity=state.activity[localDate()]||{};document.querySelector("#review-progress").style.width=`${scheduled.length?Math.min(100,(activity.reviews||0)/(scheduled.length+(activity.reviews||0))*100):100}%`;document.querySelector("#new-progress").style.width=`${state.dailyGoal?Math.min(100,completedNew/state.dailyGoal*100):0}%`;document.querySelector("#weak-progress").style.width=`${weak?Math.min(100,(activity.spelling||0)/weak*100):100}%`;document.querySelector("#placement-banner").hidden=state.placementDone;renderWeek();updateConnectionStatus();
@@ -356,4 +363,4 @@ document.addEventListener("keydown",event=>{if(event.key==="Escape"&&document.qu
   if(migration.changed){state.updatedAt=Date.now();persistLocalState()}
 }
 ensurePlacementCompletion();populateEnhancedSettings();renderDashboard();renderLibrary();renderProgress();consumeRecoveryLink();setTimeout(()=>{if(!ensurePlacementCompletion())openPlacement(true)},700);
-window.WordStepEnhancements={version:"20261103-2",retrievability,nextSchedule,openPlacement,exportProgress,migrateLegacyMemoryState,vocabularyLevel,ensurePlacementCompletion};
+window.WordStepEnhancements={version:"20261130-1",retrievability,nextSchedule,openPlacement,exportProgress,migrateLegacyMemoryState,vocabularyLevel,ensurePlacementCompletion};

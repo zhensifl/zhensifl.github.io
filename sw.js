@@ -1,6 +1,6 @@
-const CACHE_NAME="wordstep-20261103-2";
+const CACHE_NAME="wordstep-20261130-1";
 const VOCABULARY_VERSION="20261103-2";
-const SHELL=["./","./index.html","./styles.css","./app-20261103-2.js","./enhancements-20261103-2.js","./sync-model-20261103-2.js","./favorites-20261103-2.js","./favorites-20261103-2.css","./manifest.webmanifest","./icon.svg","./icon-32.png","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./apple-touch-icon.png","./version.json"];
+const SHELL=["./","./index.html","./styles.css","./app-20261130-1.js","./enhancements-20261130-1.js","./sync-model-20261130-1.js","./favorites-20261130-1.js","./favorites-20261130-1.css","./manifest.webmanifest","./icon.svg","./icon-32.png","./icon-192.png","./icon-512.png","./icon-maskable-512.png","./apple-touch-icon.png","./version.json"];
 const DATA=["./compact-words-20261103-2.js"];
 const NAVIGATION_TIMEOUT=2200;
 self.addEventListener("install",event=>event.waitUntil(caches.open(CACHE_NAME).then(async cache=>{

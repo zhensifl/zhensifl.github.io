@@ -35,11 +35,11 @@ function mergeActivity(a,b,wordsA,wordsB,day){
   }
   return materializeActivity(sync);
 }
-function recordActivity(progress,day,actor,wordId,wasNew,hadError,errors,listening,rating){
+function recordActivity(progress,day,actor,wordId,wasNew,hadError,errors,listening,rating,quick=false){
   const sync=activityParts(progress.activity[day],progress.words,day);
   const stream=sync.streams[actor]||{...maxCounts(),newIds:[]};
-  for(const key of ['completed','spelling','attempts'])stream[key]++;
-  stream.reviews+=wasNew?0:1;stream.correct+=hadError?0:1;
+  stream.completed++;if(!quick){stream.spelling++;stream.attempts++;stream.correct+=hadError?0:1}
+  stream.reviews+=wasNew?0:1;
   stream.errors+=countValue(errors);stream.listening+=listening?1:0;
   stream.ratings[rating]=(stream.ratings[rating]||0)+1;
   if(wasNew)stream.newIds=uniqueIds([...stream.newIds,wordId]);
